@@ -563,8 +563,9 @@ def getNearest(k, array):
 
 ################## MAIN ##################
 
-def main():
-    print("---------------------------------------------------------------------------- ")
+if __name__ == "__main__":
+    def main():
+        print("---------------------------------------------------------------------------- ")
     print("--------------------------------- POLYMATH --------------------------------- ")
     print("---------------------------------------------------------------------------- ")
     # Load DB
@@ -737,6 +738,4 @@ def main():
                         quantizeAudio(query, bpm=tempo, keepOriginalBpm = keepOriginalBpm, pitchShiftFirst = pitchShiftFirst, extractMidi = extractmidi)
                     i += 1
                 break
-
-if __name__ == "__main__":
     main()

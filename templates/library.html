@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Polymath Library</title>
+</head>
+<body>
+    <h1>Song Library</h1>
+    {% if videos %}
+        <ul>
+            {% for video in videos %}
+                <li>
+                    <strong>ID:</strong> {{ video.id }} <br>
+                    <strong>Name:</strong> {{ video.name }} <br>
+                    <strong>URL:</strong> {{ video.url }} <br>
+                    <!-- Add other relevant fields from the Video object as needed -->
+                    <!-- For example: -->
+                    <!-- <strong>Video Path:</strong> {{ video.video }} <br> -->
+                    <!-- <strong>Audio Path:</strong> {{ video.audio }} <br> -->
+                    {% if video.audio_features %}
+                        <strong>Tempo:</strong> {{ video.audio_features.tempo | round(2) }} <br>
+                        <strong>Key:</strong> {{ video.audio_features.key }} <br>
+                    {% endif %}
+                </li>
+                <hr>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>No videos found in the library.</p>
+    {% endif %}
+    <a href="/add-song-ui/">Add New Song</a>
+</body>
+</html>
