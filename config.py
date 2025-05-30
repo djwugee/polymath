@@ -1,0 +1,11 @@
+import os
+
+ROOT_DIR = os.getcwd()
+PROCESSED_DIR = "processed"
+LIBRARY_DIR = "library"
+SEPARATED_DIR = "separated"
+SEPARATED_HTDEMUCS_DIR = os.path.join(SEPARATED_DIR, "htdemucs_6s")
+
+NEG_80_POINT_8_DB = 0.00009120108393559096
+BIT_DEPTH = 16
+DEFAULT_SILENCE_THRESHOLD = (NEG_80_POINT_8_DB * (2 ** (BIT_DEPTH - 1))) * 4
