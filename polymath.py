@@ -72,6 +72,36 @@ def setup_argument_parser():
     
     return parser.parse_args()
 
+def load_and_filter_library(args, videos_list):
+    """Loads and filters the video library based on command-line arguments."""
+    if args.videos:
+        filter_ids = {item.strip() for item in args.videos.split(',') if item.strip()}
+        videos = [v for v in videos_list if v.id in filter_ids]
+        print(f"Filtered library to {len(videos)} video(s): {', '.join(v.id for v in videos)}")
+        return videos # Return the filtered list
+    return videos_list # Return the original list if no filter applied
+
+def handle_media_removals(args, videos_list):
+    """Handles removing media from the library based on command-line arguments."""
+    if args.remove:
+        video_id_to_remove = args.remove.strip()
+        original_count = len(videos_list)
+        # Filter current working list
+        videos_list = [v for v in videos_list if v.id != video_id_to_remove]
+        # Persist removal to the main library file by re-writing the (potentially) larger original list
+        if len(videos_list) < original_count: # Check if removal happened in current selection
+            full_library = read_library() # Re-read full library for modification
+            full_library_updated = [v_full for v_full in full_library if v_full.id != video_id_to_remove]
+            if len(full_library_updated) < len(full_library): # If actually removed from full library
+                 write_library(full_library_updated)
+                 print(f"Video '{video_id_to_remove}' removed from library.")
+            else:
+                 # This case should ideally not be hit if -v filter is applied correctly before this
+                 print(f"Video '{video_id_to_remove}' was not in the full library (or selection if -v was used).")
+        else:
+            print(f"Video '{video_id_to_remove}' not found in current selection for removal.")
+    return videos_list
+
 def ensure_directories_exist():
     """Ensures all necessary application directories defined in config exist."""
     print("Verifying and creating required directories...")
@@ -118,52 +148,10 @@ def process_media_additions(add_arg_value, current_videos_list):
         
     return current_videos_list
 
-def main_orchestrator():
-    """Main orchestration function for Polymath operations."""
-    print_header()
-    args = setup_argument_parser()
-    ensure_directories_exist()
-
-    videos = read_library()
-    print(f"Loaded {len(videos)} items from library.")
-
-    # Apply --videos filter to narrow down the working set of videos
-    if args.videos:
-        filter_ids = {item.strip() for item in args.videos.split(',') if item.strip()}
-        videos = [v for v in videos if v.id in filter_ids]
-        print(f"Filtered library to {len(videos)} video(s): {', '.join(v.id for v in videos)}")
-        if not videos:
-            print("No videos in current selection to process further. Exiting.")
-            return
-
-    # Handle media removal from the current selection
-    if args.remove:
-        video_id_to_remove = args.remove.strip()
-        original_count = len(videos)
-        # Filter current working list
-        videos = [v for v in videos if v.id != video_id_to_remove]
-        # Persist removal to the main library file by re-writing the (potentially) larger original list
-        if len(videos) < original_count: # Check if removal happened in current selection
-            full_library = read_library() # Re-read full library for modification
-            full_library_updated = [v_full for v_full in full_library if v_full.id != video_id_to_remove]
-            if len(full_library_updated) < len(full_library): # If actually removed from full library
-                 write_library(full_library_updated)
-                 print(f"Video '{video_id_to_remove}' removed from library.")
-            else:
-                 # This case should ideally not be hit if -v filter is applied correctly before this
-                 print(f"Video '{video_id_to_remove}' was not in the full library (or selection if -v was used).")
-        else:
-            print(f"Video '{video_id_to_remove}' not found in current selection for removal.")
-
-
-    # Handle media additions. This modifies the 'videos' list for the current session.
-    # The called functions (audio_process, etc.) handle write_library for new items.
-    if args.add:
-        videos = process_media_additions(args.add, videos)
-    
-    # Feature Extraction: Ensure all videos in the current selection have features.
-    print(f"\n--- Ensuring Audio Features for {len(videos)} video(s) in selection ---")
-    for video_obj in videos:
+def ensure_and_extract_features(videos_list, args):
+    """Ensures all videos in the list have features, extracting them if necessary."""
+    print(f"\n--- Ensuring Audio Features for {len(videos_list)} video(s) in selection ---")
+    for video_obj in videos_list:
         feature_file_path = os.path.join(config.LIBRARY_DIR, f"{video_obj.id}.a")
         features_available = False
         
@@ -190,14 +178,15 @@ def main_orchestrator():
             with open(feature_file_path, "wb") as f: # Save newly extracted features
                 pickle.dump(video_obj.audio_features, f)
             print(f"Saved new features for {video_obj.id}.")
-    
-    # Quantization operations
+
+def perform_quantization(videos_list, args):
+    """Performs quantization on the selected videos if args.quantize is set."""
     if args.quantize:
         print(f"\n--- Quantization Stage (Target BPM: {args.tempo}) ---")
-        ids_for_quantization = {v.id for v in videos} if args.quantize.lower() == 'all' else {item.strip() for item in args.quantize.split(',')}
+        ids_for_quantization = {v.id for v in videos_list} if args.quantize.lower() == 'all' else {item.strip() for item in args.quantize.split(',')}
         
         for video_id_q in ids_for_quantization:
-            target_video = next((v for v in videos if v.id == video_id_q), None)
+            target_video = next((v for v in videos_list if v.id == video_id_q), None)
             if target_video:
                 if hasattr(target_video, 'audio_features') and target_video.audio_features and target_video.audio_features.get('tempo') is not None:
                     print(f"Quantizing: {target_video.id} ({target_video.name})")
@@ -207,11 +196,12 @@ def main_orchestrator():
             else:
                 print(f"Video ID '{video_id_q}' for quantization not found in current selection.")
 
-    # Search operations
+def perform_search(videos_list, args):
+    """Performs search operations if args.search is set."""
     if args.search:
         query_id = args.search.strip()
         print(f"\n--- Search Stage (Query ID: {query_id}) ---")
-        query_video = next((v for v in videos if v.id == query_id), None)
+        query_video = next((v for v in videos_list if v.id == query_id), None)
         if query_video:
             if not hasattr(query_video, 'audio_features') or not query_video.audio_features or query_video.audio_features.get('tempo') is None:
                 print(f"Search aborted: Query video '{query_video.id}' lacks complete audio features (esp. tempo).")
@@ -223,7 +213,7 @@ def main_orchestrator():
                 
                 current_item_for_search = query_video
                 # Filter the list of videos to search within to only those that have features.
-                searchable_videos = [v for v in videos if hasattr(v, 'audio_features') and v.audio_features and v.audio_features.get('tempo') is not None]
+                searchable_videos = [v for v in videos_list if hasattr(v, 'audio_features') and v.audio_features and v.audio_features.get('tempo') is not None]
                 if not searchable_videos:
                      print("Error: No videos with required features available to conduct search.")
                 else:
@@ -244,6 +234,40 @@ def main_orchestrator():
                             break
         else:
             print(f"Search query video ID '{query_id}' not found in the current selection of videos.")
+
+def main_orchestrator():
+    """Main orchestration function for Polymath operations."""
+    print_header()
+    args = setup_argument_parser()
+    ensure_directories_exist()
+
+    videos = read_library()
+    print(f"Loaded {len(videos)} items from library.")
+
+    # Load and filter library
+    videos = load_and_filter_library(args, videos)
+
+    # Check if filtering was applied and resulted in an empty list
+    if args.videos and not videos:
+        print("No videos in current selection (after filtering) to process further. Exiting.")
+        return
+
+    # Handle media removal
+    videos = handle_media_removals(args, videos)
+
+    # Handle media additions. This modifies the 'videos' list for the current session.
+    # The called functions (audio_process, etc.) handle write_library for new items.
+    if args.add:
+        videos = process_media_additions(args.add, videos)
+
+    # Ensure and extract features
+    ensure_and_extract_features(videos, args)
+
+    # Perform quantization
+    perform_quantization(videos, args)
+
+    # Perform search
+    perform_search(videos, args)
 
     print("\n--------------------------------- POLYMATH EXECUTION FINISHED ---------------------------------")
 
