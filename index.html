@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Polymath Web</title>
+    <style>
+        body { font-family: sans-serif; background-color: #1a1a1a; color: #fff; text-align: center; }
+        #container { max-width: 800px; margin: 0 auto; padding: 20px; }
+        #canvas { background-color: #000; }
+        audio { width: 100%; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <h1>Polymath Web</h1>
+        <p>Analyze your audio files directly in the browser.</p>
+        <input type="file" id="audio-file" accept="audio/*">
+        <audio id="audio-player" controls></audio>
+        <canvas id="canvas" width="800" height="200"></canvas>
+        <div id="results">
+            <h2>Analysis Results</h2>
+            <p>BPM: <span id="bpm">--</span></p>
+            <p>Pitch: <span id="pitch">--</span> Hz</p>
+        </div>
+    </div>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const audioFileInput = document.getElementById('audio-file');
+            const audioPlayer = document.getElementById('audio-player');
+            const canvas = document.getElementById('canvas');
+            const CANVAS_WIDTH = 800;
+            const TARGET_SAMPLE_RATE = 22050;
+
+            let audioContext;
+            let worker;
+
+            async function init() {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+                const workerScript = `
+                    const CANVAS_WIDTH = 800;
+                    const TARGET_SAMPLE_RATE = 22050;
+                    self.onmessage = (event) => {
+                        const { buffer, sourceSampleRate } = event.data;
+                        const bpm = detectBPM(buffer, sourceSampleRate);
+                        const pitch = detectPitch(buffer, sourceSampleRate);
+                        const waveform = downsample(buffer, sourceSampleRate, CANVAS_WIDTH);
+                        self.postMessage({ bpm, pitch, waveform });
+                    };
+
+                    function detectBPM(buffer, sourceSampleRate) {
+                        const downsampled = downsample(buffer, sourceSampleRate, TARGET_SAMPLE_RATE);
+                        const lowpass = lowpassFilter(downsampled, 200, TARGET_SAMPLE_RATE);
+                        const peaks = getPeaks(lowpass);
+                        const intervals = getIntervals(peaks);
+                        const tempo = getTempo(intervals);
+                        return Math.round(tempo);
+                    }
+
+                    function downsample(buffer, sourceSampleRate, targetSampleRate) {
+                        if (sourceSampleRate === targetSampleRate) {
+                            return buffer;
+                        }
+                        const ratio = sourceSampleRate / targetSampleRate;
+                        const newLength = Math.round(buffer.length / ratio);
+                        const result = new Float32Array(newLength);
+                        let offsetResult = 0;
+                        let offsetBuffer = 0;
+                        while (offsetResult < result.length) {
+                            const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+                            let accum = 0, count = 0;
+                            for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
+                                accum += buffer[i];
+                                count++;
+                            }
+                            result[offsetResult] = accum / count;
+                            offsetResult++;
+                            offsetBuffer = nextOffsetBuffer;
+                        }
+                        return result;
+                    }
+
+                    function lowpassFilter(buffer, cutoff, sampleRate) {
+                        const rc = 1.0 / (cutoff * 2 * Math.PI);
+                        const dt = 1.0 / sampleRate;
+                        const alpha = dt / (rc + dt);
+                        const result = new Float32Array(buffer.length);
+                        result[0] = buffer[0];
+                        for (let i = 1; i < buffer.length; i++) {
+                            result[i] = alpha * buffer[i] + (1 - alpha) * result[i - 1];
+                        }
+                        return result;
+                    }
+
+                    function getPeaks(data) {
+                        const peaks = [];
+                        for (let i = 1; i < data.length - 1; i++) {
+                            if (data[i] > data[i - 1] && data[i] > data[i + 1]) {
+                                peaks.push(i);
+                            }
+                        }
+                        return peaks;
+                    }
+
+                    function getIntervals(peaks) {
+                        const intervals = [];
+                        for (let i = 0; i < peaks.length - 1; i++) {
+                            intervals.push(peaks[i + 1] - peaks[i]);
+                        }
+                        return intervals;
+                    }
+
+                    function getTempo(intervals) {
+                        const groups = [];
+                        intervals.forEach((interval) => {
+                            let found = false;
+                            groups.forEach((group) => {
+                                if (Math.abs(interval - group.interval) < 250) {
+                                    group.interval = (group.interval * group.count + interval) / (group.count + 1);
+                                    group.count++;
+                                    found = true;
+                                }
+                            });
+                            if (!found) {
+                                groups.push({ interval: interval, count: 1 });
+                            }
+                        });
+                        const topGroup = groups.sort((a, b) => b.count - a.count)[0];
+                        return 60 / (topGroup.interval / TARGET_SAMPLE_RATE);
+                    }
+
+                    function detectPitch(buffer, sampleRate) {
+                        let maxCorrelation = 0;
+                        let bestPeriod = 0;
+                        for (let period = 100; period < 1000; period++) {
+                            let correlation = 0;
+                            for (let i = 0; i < buffer.length - period; i++) {
+                                correlation += buffer[i] * buffer[i + period];
+                            }
+                            if (correlation > maxCorrelation) {
+                                maxCorrelation = correlation;
+                                bestPeriod = period;
+                            }
+                        }
+                        return sampleRate / bestPeriod;
+                    }
+                `;
+                const workerBlob = new Blob([workerScript], { type: 'application/javascript' });
+                worker = new Worker(URL.createObjectURL(workerBlob));
+
+
+                if (!navigator.gpu) {
+                    alert("WebGPU is not supported on this browser.");
+                    return;
+                }
+
+                const adapter = await navigator.gpu.requestAdapter();
+                const device = await adapter.requestDevice();
+                const context = canvas.getContext('webgpu');
+
+                const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+                context.configure({
+                    device,
+                    format: presentationFormat,
+                });
+
+                let waveform = new Float32Array(800).fill(0);
+                const buffer = device.createBuffer({
+                    size: waveform.byteLength,
+                    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+                });
+
+
+                const shaderModule = device.createShaderModule({
+                    code: `
+                        @vertex
+                        fn vs_main(@location(0) in_waveform: f32, @builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+                            let x = (f32(in_vertex_index) / ${CANVAS_WIDTH}.0) * 2.0 - 1.0;
+                            return vec4<f32>(x, in_waveform, 0.0, 1.0);
+                        }
+
+                        @fragment
+                        fn fs_main() -> @location(0) vec4<f32> {
+                            return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+                        }
+                    `,
+                });
+
+                const pipeline = device.createRenderPipeline({
+                    layout: 'auto',
+                    vertex: {
+                        module: shaderModule,
+                        entryPoint: 'vs_main',
+                        buffers: [
+                            {
+                                arrayStride: 4,
+                                attributes: [{ shaderLocation: 0, offset: 0, format: 'float32' }],
+                            },
+                        ],
+                    },
+                    fragment: {
+                        module: shaderModule,
+                        entryPoint: 'fs_main',
+                        targets: [{ format: presentationFormat }],
+                    },
+                    primitive: {
+                        topology: 'line-strip',
+                    },
+                });
+
+                worker.onmessage = (event) => {
+                    const { bpm, pitch, waveform } = event.data;
+                    document.getElementById('bpm').textContent = Math.round(bpm);
+                    document.getElementById('pitch').textContent = Math.round(pitch);
+
+                    if (waveform) {
+                        device.queue.writeBuffer(buffer, 0, waveform);
+                    }
+                };
+
+                function frame() {
+                    const commandEncoder = device.createCommandEncoder();
+                    const textureView = context.getCurrentTexture().createView();
+                    const renderPassDescriptor = {
+                        colorAttachments: [{
+                            view: textureView,
+                            clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+                            loadOp: 'clear',
+                            storeOp: 'store',
+                        }],
+                    };
+
+                    const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
+                    passEncoder.setPipeline(pipeline);
+                    passEncoder.setVertexBuffer(0, buffer);
+                    passEncoder.draw(waveform.length);
+                    passEncoder.end();
+
+                    device.queue.submit([commandEncoder.finish()]);
+                    requestAnimationFrame(frame);
+                }
+                requestAnimationFrame(frame);
+            }
+
+            audioFileInput.addEventListener('change', (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    audioContext.decodeAudioData(e.target.result, (decodedBuffer) => {
+                        worker.postMessage({ buffer: decodedBuffer.getChannelData(0), sourceSampleRate: decodedBuffer.sampleRate });
+                        audioPlayer.src = URL.createObjectURL(file);
+                    });
+                };
+                reader.readAsArrayBuffer(file);
+            });
+
+            init();
+        });
+    </script>
+</body>
+</html>
