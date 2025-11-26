@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Polymath</title>
+    <link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+    <h1>Polymath</h1>
+    <p>Upload an audio file to transcribe it to MIDI.</p>
+    <input type="file" id="audio-file" accept="audio/*">
+    <button id="transcribe-button">Transcribe</button>
+    <div id="results">
+        <h2>Transcription Results</h2>
+        <div id="visualizer-container"></div>
+    </div>
+    <script type="module" src="src/main.js"></script>
+</body>
+</html>
